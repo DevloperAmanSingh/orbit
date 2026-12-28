@@ -1,0 +1,13 @@
+{
+  "name": "orbit",
+  "private": true,
+  "workspaces": ["apps/daemon"],
+  "scripts": {
+    "daemon": "bun apps/daemon/src/main.ts",
+    "typecheck": "tsc --noEmit -p apps/daemon"
+  },
+  "devDependencies": {
+    "@types/bun": "1.2.17",
+    "typescript": "^5.9.3"
+  }
+}
