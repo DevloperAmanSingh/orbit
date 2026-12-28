@@ -5,6 +5,11 @@ starts with project guidance. The architecture below is the intended design.
 
 ## Working agreements
 
+- Never commit directly to `main`. Use one branch and one pull request per
+  feature. Group related implementation, tests and documentation commits in
+  that PR. Push follow-up commits to the same branch. Open a separate PR when
+  the next change is independently reviewable. Leave merging to the maintainer.
+
 - Read the relevant code and check `git status` before editing. Preserve unrelated work.
 - Split each task into focused, independently reviewable commits as you go.
   Keep a behavior change and its regression tests together. Separate unrelated
