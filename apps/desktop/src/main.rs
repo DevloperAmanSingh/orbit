@@ -1,5 +1,7 @@
-use rune::{AppSpec, Cx, El, ScrollSpec, TextEdit, Tx, col, el, oklch, row, text};
-use rune_kit::{Button, ButtonVariant, Kit, TextInput};
+use rune::{
+    AppSpec, Cx, El, ScrollSpec, TextEdit, TextStyle, Tx, col, el, oklch, row, text, tok::motion,
+};
+use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, TextInput, shell};
 
 struct Bot {
     id: String,
@@ -24,7 +26,7 @@ impl State {
             search: TextEdit::new(""),
             name: TextEdit::new(""),
             creating: false,
-            details: true,
+            details: false,
         };
         for name in ["Code Reviewer", "Research Assistant", "Inbox Manager"] {
             state.name = TextEdit::new(name);
@@ -52,7 +54,8 @@ impl State {
     }
 }
 
-fn avatar(index: usize, size: f32) -> El {
+fn avatar(bot: &Bot, size: f32) -> El {
+    let index = bot.name.bytes().map(usize::from).sum::<usize>();
     let eye = || el().size(3., 3.).radius(2.).fill(oklch(0.97, 0., 0.));
     row()
         .size(size, size)
@@ -86,7 +89,7 @@ fn sidebar(s: &State, k: &Kit) -> El {
                 .center_y()
                 .child(
                     text("Orbit")
-                        .font(rune::tok::type_::TITLE)
+                        .font(TextStyle::new(18., 650.))
                         .color(c.text_base)
                         .grow(1.),
                 )
@@ -132,23 +135,33 @@ fn sidebar(s: &State, k: &Kit) -> El {
             .key("search"),
     );
     let query = s.search.text.to_lowercase();
-    let mut list = col().w_full().gap(4.);
+    let mut list = col().key("bots").w_full().gap(4.);
     let mut found = false;
     for (i, b) in s.bots.iter().enumerate() {
         if !b.name.to_lowercase().contains(&query) {
             continue;
         }
         found = true;
-        let preview = if b.draft.text.is_empty() {
-            "No messages yet"
-        } else {
-            &b.draft.text
-        };
+        let mut label = col().min_w(0.).grow(1.).gap(3.).child(
+            text(b.name.clone())
+                .font(k.ty.ui_medium)
+                .color(c.text_base)
+                .ellipsis("…"),
+        );
+        if !b.draft.text.is_empty() {
+            label = label.child(
+                text(b.draft.text.clone())
+                    .key("preview")
+                    .font(k.ty.small)
+                    .color(c.text_muted)
+                    .ellipsis("…"),
+            );
+        }
         list = list.child(
             row()
                 .key(format!("bot-{}", b.id))
                 .w_full()
-                .h(60.)
+                .h(50.)
                 .padding(9.)
                 .center_y()
                 .gap(10.)
@@ -160,25 +173,11 @@ fn sidebar(s: &State, k: &Kit) -> El {
                 })
                 .label(b.name.clone())
                 .on_press(move |s: &mut State| s.selected = i)
-                .child(avatar(i, 34.))
-                .child(
-                    col()
-                        .min_w(0.)
-                        .grow(1.)
-                        .gap(4.)
-                        .child(
-                            text(b.name.clone())
-                                .font(k.ty.ui_medium)
-                                .color(c.text_base)
-                                .ellipsis("…"),
-                        )
-                        .child(
-                            text(preview.to_string())
-                                .font(k.ty.small)
-                                .color(c.text_muted)
-                                .ellipsis("…"),
-                        ),
-                ),
+                .child(avatar(b, 30.))
+                .child(label)
+                .hover_fill(c.hover)
+                .focus_ring(2., -2., c.border_focus)
+                .motion(motion::SNAPPY),
         );
     }
     if !found {
@@ -205,7 +204,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .px(18.)
         .gap(10.)
         .center_y()
-        .child(avatar(s.selected, 28.))
+        .child(avatar(b, 28.))
         .child(
             text(b.name.clone())
                 .font(k.ty.ui_medium)
@@ -215,15 +214,16 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .ellipsis("…"),
         )
         .child(
-            Button::new(if s.details {
-                "Hide details"
-            } else {
-                "Show details"
-            })
-            .variant(ButtonVariant::GhostMuted)
-            .on_press(|s: &mut State| s.details = !s.details)
-            .build(&k)
-            .key("details-toggle"),
+            IconButton::new(&shell::INSPECTOR)
+                .label(if s.details {
+                    "Hide bot details"
+                } else {
+                    "Show bot details"
+                })
+                .variant(IconButtonVariant::Ghost)
+                .on_press(|s: &mut State| s.details = !s.details)
+                .build(&k)
+                .key("details-toggle"),
         );
     let editor = TextInput::new(&b.draft)
         .label("Message draft")
@@ -233,6 +233,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .build(&k)
         .key(format!("draft-{}", b.id));
     let chat = col()
+        .key("chat")
+        .motion(motion::SNAPPY)
         .grow(1.)
         .min_w(0.)
         .h_full()
@@ -245,35 +247,50 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .w_full()
                 .center()
                 .gap(12.)
-                .child(avatar(s.selected, 56.))
+                .child(avatar(b, 62.).key(format!("hero-{}", b.id)))
                 .child(
-                    text("Start a conversation")
-                        .font(rune::tok::type_::TITLE)
+                    text(b.name.clone())
+                        .max_w(340.)
+                        .ellipsis("…")
+                        .font(TextStyle::new(22., 600.))
                         .color(c.text_base),
                 )
                 .child(
-                    text("Connect a model to send messages.")
+                    text("Draft a message now. Sending requires a model.")
                         .font(k.ty.body)
                         .color(c.text_muted),
                 ),
         )
         .child(
-            col().w_full().padding(18.).gap(8.).child(editor).child(
-                text("Drafts stay in this window.")
-                    .font(k.ty.small)
-                    .color(c.text_muted),
-            ),
+            col()
+                .w_full()
+                .padding(24.)
+                .gap(8.)
+                .child(
+                    col()
+                        .w_full()
+                        .padding(10.)
+                        .radius(16.)
+                        .border(1., c.border_muted)
+                        .child(editor),
+                )
+                .child(
+                    text("Drafts stay in this window.")
+                        .font(k.ty.small)
+                        .color(c.text_muted),
+                ),
         );
     let mut root = row()
         .w_full()
         .h_full()
         .fill(c.page)
         .child(sidebar(s, &k))
-        .child(line())
+        .child(line().key("sidebar-divider"))
         .child(chat);
     if s.details {
         let mut panel = col()
             .key("details")
+            .motion(motion::SNAPPY)
             .w(222.)
             .padding(18.)
             .gap(20.)
@@ -291,7 +308,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     .child(text(value).font(k.ty.small).color(c.text_muted)),
             );
         }
-        root = root.child(line()).child(panel);
+        root = root.child(line().key("details-divider")).child(panel);
     }
     root
 }
@@ -301,7 +318,7 @@ fn spec() -> AppSpec<State> {
         min_size: Some((890., 480.)),
         scenes: &[
             ("new", |s| s.creating = true),
-            ("compact", |s| s.details = false),
+            ("details", |s| s.details = true),
         ],
         ..AppSpec::new("Orbit", (1080., 680.), State::new, view)
     }
