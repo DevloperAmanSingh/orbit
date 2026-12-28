@@ -1,0 +1,5 @@
+{
+  "name": "@orbit/daemon",
+  "private": true,
+  "type": "module"
+}
