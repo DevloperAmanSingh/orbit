@@ -1,3 +1,5 @@
+mod client;
+use client::{Action, Pending};
 use rune::{
     AppSpec, Cx, El, ScrollSpec, TextEdit, TextStyle, Tx, col, el, oklch, row, text, tok::motion,
 };
@@ -7,6 +9,7 @@ struct Bot {
     id: String,
     name: String,
     draft: TextEdit,
+    saved: String,
 }
 
 struct State {
@@ -16,6 +19,9 @@ struct State {
     name: TextEdit,
     creating: bool,
     details: bool,
+    wake: Option<rune::Waker>,
+    pending: Option<Pending>,
+    failed: bool,
 }
 
 impl State {
@@ -27,6 +33,9 @@ impl State {
             name: TextEdit::new(""),
             creating: false,
             details: false,
+            wake: None,
+            pending: None,
+            failed: false,
         };
         for name in ["Code Reviewer", "Research Assistant", "Inbox Manager"] {
             state.name = TextEdit::new(name);
@@ -39,12 +48,17 @@ impl State {
         if name.is_empty() || name.encode_utf16().count() > 40 {
             return;
         }
+        if self.wake.is_some() {
+            self.send(Action::Create);
+            return;
+        }
         self.bots.insert(
             0,
             Bot {
                 id: format!("local-{}", self.bots.len()),
                 name: name.into(),
                 draft: TextEdit::new(""),
+                saved: String::new(),
             },
         );
         self.selected = 0;
@@ -195,6 +209,31 @@ fn sidebar(s: &State, k: &Kit) -> El {
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     let k = Kit::neutral(cx.system_dark());
     let c = &k.c;
+    if s.bots.is_empty() {
+        let mut loading = col()
+            .w_full()
+            .h_full()
+            .center()
+            .gap(16.)
+            .fill(c.bg_base)
+            .child(
+                text(if s.failed {
+                    "Start the Orbit daemon with bun run daemon."
+                } else {
+                    "Opening Orbit…"
+                })
+                .color(c.text_base),
+            );
+        if s.failed {
+            loading = loading.child(
+                Button::new("Reconnect")
+                    .on_press(|s: &mut State| s.send(Action::Load))
+                    .build(&k)
+                    .key("retry"),
+            );
+        }
+        return loading;
+    }
     let b = &s.bots[s.selected];
     let line = || el().w(1.).h_full().fill(c.border_muted);
     let bar = row()
@@ -267,17 +306,49 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .padding(24.)
                 .gap(8.)
                 .child(
-                    col()
+                    row()
                         .w_full()
-                        .padding(10.)
-                        .radius(16.)
-                        .border(1., c.border_muted)
-                        .child(editor),
+                        .gap(10.)
+                        .center_y()
+                        .child(col().grow(1.).min_w(0.).child(editor))
+                        .child(
+                            Button::new("Save draft")
+                                .variant(ButtonVariant::Contrast)
+                                .disabled(
+                                    s.pending.is_some()
+                                        || b.draft.text == b.saved
+                                        || b.draft.text.encode_utf16().count() > 2000,
+                                )
+                                .on_press(|s: &mut State| {
+                                    if s.wake.is_some() {
+                                        s.send(Action::Save)
+                                    } else {
+                                        let bot = &mut s.bots[s.selected];
+                                        bot.saved = bot.draft.text.clone();
+                                    }
+                                })
+                                .build(&k)
+                                .key("save"),
+                        ),
                 )
                 .child(
-                    text("Drafts stay in this window.")
-                        .font(k.ty.small)
-                        .color(c.text_muted),
+                    text(if s.failed {
+                        "Couldn’t sync. Check the daemon and retry."
+                    } else if s.pending.is_some() {
+                        "Syncing…"
+                    } else if s.wake.is_none() {
+                        "Preview only"
+                    } else if b.draft.text.encode_utf16().count() > 2000 {
+                        "Draft is too long"
+                    } else if b.draft.text != b.saved {
+                        "Unsaved draft"
+                    } else if b.saved.is_empty() {
+                        ""
+                    } else {
+                        "Saved locally"
+                    })
+                    .font(k.ty.small)
+                    .color(c.text_muted),
                 ),
         );
     let mut root = row()
@@ -315,6 +386,14 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
 
 fn spec() -> AppSpec<State> {
     AppSpec::<State> {
+        setup: Some(|s, wake| {
+            if std::env::var("ORBIT_PREVIEW").as_deref() != Ok("1") {
+                s.bots.clear();
+                s.wake = Some(wake);
+                s.send(Action::Load);
+            }
+        }),
+        poll: Some(|s, _, _| s.receive()),
         min_size: Some((890., 480.)),
         scenes: &[
             ("new", |s| s.creating = true),
