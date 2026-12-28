@@ -5,6 +5,10 @@ starts with project guidance. The architecture below is the intended design.
 
 ## Working agreements
 
+- Never commit directly to `main`. Create a branch and open a pull request for
+  every small feature or independent change. For dependent branches, target the
+  preceding branch and explain the dependency. Leave merging to the maintainer.
+
 - Read the relevant code and check `git status` before editing. Preserve unrelated work.
 - Split each task into focused, independently reviewable commits as you go.
   Keep a behavior change and its regression tests together. Separate unrelated
