@@ -1,0 +1,7 @@
+{"events": [
+  {"t":0.2,"type":"tap","key":"new-bot"},
+  {"t":0.6,"type":"tap","key":"name"},
+  {"t":0.8,"type":"type","text":"Scout"},
+  {"t":1.1,"type":"key","name":"Enter"},
+  {"t":1.7,"type":"mark","name":"end"}
+]}
