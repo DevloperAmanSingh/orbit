@@ -1,0 +1,338 @@
+use rune::{AppSpec, Cx, El, ScrollSpec, TextEdit, Tx, col, el, oklch, row, text};
+use rune_kit::{Button, ButtonVariant, Kit, TextInput};
+
+struct Bot {
+    id: String,
+    name: String,
+    draft: TextEdit,
+}
+
+struct State {
+    bots: Vec<Bot>,
+    selected: usize,
+    search: TextEdit,
+    name: TextEdit,
+    creating: bool,
+    details: bool,
+}
+
+impl State {
+    fn new() -> Self {
+        let mut state = Self {
+            bots: vec![],
+            selected: 0,
+            search: TextEdit::new(""),
+            name: TextEdit::new(""),
+            creating: false,
+            details: true,
+        };
+        for name in ["Code Reviewer", "Research Assistant", "Inbox Manager"] {
+            state.name = TextEdit::new(name);
+            state.create();
+        }
+        state
+    }
+    fn create(&mut self) {
+        let name = self.name.text.trim();
+        if name.is_empty() || name.encode_utf16().count() > 40 {
+            return;
+        }
+        self.bots.insert(
+            0,
+            Bot {
+                id: format!("local-{}", self.bots.len()),
+                name: name.into(),
+                draft: TextEdit::new(""),
+            },
+        );
+        self.selected = 0;
+        self.name = TextEdit::new("");
+        self.search = TextEdit::new("");
+        self.creating = false;
+    }
+}
+
+fn avatar(index: usize, size: f32) -> El {
+    let eye = || el().size(3., 3.).radius(2.).fill(oklch(0.97, 0., 0.));
+    row()
+        .size(size, size)
+        .center()
+        .radius(size / 2.)
+        .fill(oklch(0.72, 0.15, [280., 165., 65., 340., 245.][index % 5]))
+        .child(
+            row()
+                .size(size * 0.65, size * 0.36)
+                .radius(size * 0.2)
+                .center()
+                .gap(4.)
+                .fill(oklch(0.22, 0.02, 260.))
+                .child(eye())
+                .child(eye()),
+        )
+}
+
+fn sidebar(s: &State, k: &Kit) -> El {
+    let c = &k.c;
+    let mut side = col()
+        .key("sidebar")
+        .w(264.)
+        .h_full()
+        .padding(14.)
+        .gap(12.)
+        .fill(c.page)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .child(
+                    text("Orbit")
+                        .font(rune::tok::type_::TITLE)
+                        .color(c.text_base)
+                        .grow(1.),
+                )
+                .child(
+                    Button::new(if s.creating { "Cancel" } else { "+ New bot" })
+                        .variant(ButtonVariant::GhostMuted)
+                        .on_press(|s: &mut State| s.creating = !s.creating)
+                        .build(k)
+                        .key("new-bot"),
+                ),
+        );
+    if s.creating {
+        side = side
+            .child(
+                TextInput::new(&s.name)
+                    .label("Bot name")
+                    .placeholder("Bot name")
+                    .width(None)
+                    .on_edit(|s: &mut State| &mut s.name)
+                    .on_submit(|s: &mut State, _: &mut Tx| s.create())
+                    .build(k)
+                    .key("name"),
+            )
+            .child(
+                Button::new("Create bot")
+                    .variant(ButtonVariant::Contrast)
+                    .disabled(
+                        s.name.text.trim().is_empty()
+                            || s.name.text.trim().encode_utf16().count() > 40,
+                    )
+                    .on_press(State::create)
+                    .build(k)
+                    .key("create"),
+            );
+    }
+    side = side.child(
+        TextInput::new(&s.search)
+            .label("Search bots")
+            .placeholder("Search bots")
+            .width(None)
+            .on_edit(|s: &mut State| &mut s.search)
+            .build(k)
+            .key("search"),
+    );
+    let query = s.search.text.to_lowercase();
+    let mut list = col().w_full().gap(4.);
+    let mut found = false;
+    for (i, b) in s.bots.iter().enumerate() {
+        if !b.name.to_lowercase().contains(&query) {
+            continue;
+        }
+        found = true;
+        let preview = if b.draft.text.is_empty() {
+            "No messages yet"
+        } else {
+            &b.draft.text
+        };
+        list = list.child(
+            row()
+                .key(format!("bot-{}", b.id))
+                .w_full()
+                .h(60.)
+                .padding(9.)
+                .center_y()
+                .gap(10.)
+                .radius(12.)
+                .fill(if s.selected == i {
+                    c.surface_base
+                } else {
+                    c.page
+                })
+                .label(b.name.clone())
+                .on_press(move |s: &mut State| s.selected = i)
+                .child(avatar(i, 34.))
+                .child(
+                    col()
+                        .min_w(0.)
+                        .grow(1.)
+                        .gap(4.)
+                        .child(
+                            text(b.name.clone())
+                                .font(k.ty.ui_medium)
+                                .color(c.text_base)
+                                .ellipsis("…"),
+                        )
+                        .child(
+                            text(preview.to_string())
+                                .font(k.ty.small)
+                                .color(c.text_muted)
+                                .ellipsis("…"),
+                        ),
+                ),
+        );
+    }
+    if !found {
+        list = list.child(text("No matching bots").color(c.text_muted).font(k.ty.body));
+    }
+    side.child(
+        list.scroll(ScrollSpec {
+            stick_bottom: false,
+        })
+        .shrink()
+        .min_h(0.),
+    )
+}
+
+fn view(s: &State, cx: &mut Cx<State>) -> El {
+    let k = Kit::neutral(cx.system_dark());
+    let c = &k.c;
+    let b = &s.bots[s.selected];
+    let line = || el().w(1.).h_full().fill(c.border_muted);
+    let bar = row()
+        .key("header")
+        .w_full()
+        .h(60.)
+        .px(18.)
+        .gap(10.)
+        .center_y()
+        .child(avatar(s.selected, 28.))
+        .child(
+            text(b.name.clone())
+                .font(k.ty.ui_medium)
+                .color(c.text_base)
+                .grow(1.)
+                .min_w(0.)
+                .ellipsis("…"),
+        )
+        .child(
+            Button::new(if s.details {
+                "Hide details"
+            } else {
+                "Show details"
+            })
+            .variant(ButtonVariant::GhostMuted)
+            .on_press(|s: &mut State| s.details = !s.details)
+            .build(&k)
+            .key("details-toggle"),
+        );
+    let editor = TextInput::new(&b.draft)
+        .label("Message draft")
+        .placeholder("Write a draft…")
+        .width(None)
+        .on_edit(|s: &mut State| &mut s.bots[s.selected].draft)
+        .build(&k)
+        .key(format!("draft-{}", b.id));
+    let chat = col()
+        .grow(1.)
+        .min_w(0.)
+        .h_full()
+        .fill(c.bg_base)
+        .child(bar)
+        .child(el().h(1.).w_full().fill(c.border_muted))
+        .child(
+            col()
+                .grow(1.)
+                .w_full()
+                .center()
+                .gap(12.)
+                .child(avatar(s.selected, 56.))
+                .child(
+                    text("Start a conversation")
+                        .font(rune::tok::type_::TITLE)
+                        .color(c.text_base),
+                )
+                .child(
+                    text("Connect a model to send messages.")
+                        .font(k.ty.body)
+                        .color(c.text_muted),
+                ),
+        )
+        .child(
+            col().w_full().padding(18.).gap(8.).child(editor).child(
+                text("Drafts stay in this window.")
+                    .font(k.ty.small)
+                    .color(c.text_muted),
+            ),
+        );
+    let mut root = row()
+        .w_full()
+        .h_full()
+        .fill(c.page)
+        .child(sidebar(s, &k))
+        .child(line())
+        .child(chat);
+    if s.details {
+        let mut panel = col()
+            .key("details")
+            .w(222.)
+            .padding(18.)
+            .gap(20.)
+            .child(text("Bot details").font(k.ty.ui_medium).color(c.text_base));
+        for (title, value) in [
+            ("Model", "Not connected"),
+            ("Computer", "Not configured"),
+            ("Routines", "No routines yet"),
+        ] {
+            panel = panel.child(
+                col()
+                    .gap(6.)
+                    .child(el().h(1.).w_full().fill(c.border_muted))
+                    .child(text(title).font(k.ty.ui_medium).color(c.text_base))
+                    .child(text(value).font(k.ty.small).color(c.text_muted)),
+            );
+        }
+        root = root.child(line()).child(panel);
+    }
+    root
+}
+
+fn spec() -> AppSpec<State> {
+    AppSpec::<State> {
+        min_size: Some((890., 480.)),
+        scenes: &[
+            ("new", |s| s.creating = true),
+            ("compact", |s| s.details = false),
+        ],
+        ..AppSpec::new("Orbit", (1080., 680.), State::new, view)
+    }
+}
+fn main() {
+    rune::prewarm_gpu();
+    rune::App::new(spec()).run();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{Env, Runtime};
+
+    fn tap(rt: &mut Runtime<State>, key: &str) {
+        let (x, y) = rt.find(key).expect("visible control");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        for _ in 0..30 {
+            rt.frame(1. / 60.);
+        }
+    }
+
+    #[test]
+    fn switch_bots_and_toggle_details() {
+        let mut rt = Runtime::new(State::new(), view, (1080., 680.), Env::new(false, 2.));
+        rt.frame(0.);
+        tap(&mut rt, "bot-local-1");
+        assert_eq!(rt.state.selected, 1);
+        let before = rt.state.details;
+        tap(&mut rt, "details-toggle");
+        assert_ne!(rt.state.details, before);
+    }
+}
